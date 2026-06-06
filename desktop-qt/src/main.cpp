@@ -5,8 +5,8 @@
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
-    app.setApplicationName("NOVU Builder");
-    app.setOrganizationName("NOVU");
+    app.setApplicationName("NovuBuilder");
+    app.setOrganizationName("NovuBuilder");
 
     MainWindow window;
     window.show();

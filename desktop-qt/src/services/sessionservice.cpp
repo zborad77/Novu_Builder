@@ -27,21 +27,21 @@ void SessionService::clear()
 {
     m_accessToken.clear();
     m_refreshToken.clear();
-    QSettings settings("NOVU", "NovuBuilder");
+    QSettings settings("NovuBuilder", "NovuBuilder");
     settings.remove("session/accessToken");
     settings.remove("session/refreshToken");
 }
 
 void SessionService::saveToSettings() const
 {
-    QSettings settings("NOVU", "NovuBuilder");
+    QSettings settings("NovuBuilder", "NovuBuilder");
     settings.setValue("session/accessToken", m_accessToken);
     settings.setValue("session/refreshToken", m_refreshToken);
 }
 
 void SessionService::loadFromSettings()
 {
-    QSettings settings("NOVU", "NovuBuilder");
+    QSettings settings("NovuBuilder", "NovuBuilder");
     m_accessToken = settings.value("session/accessToken").toString();
     m_refreshToken = settings.value("session/refreshToken").toString();
 }

@@ -64,7 +64,7 @@ LoginResultDto ApiService::login(const QString &email, const QString &password, 
     }
     if (m_baseUrl.trimmed().isEmpty()) {
         if (errorMessage) {
-            *errorMessage = QString::fromUtf8("Server neni nastaven. Nejdrive nastavte URL firemniho NOVU serveru.");
+            *errorMessage = QString::fromUtf8("Server neni nastaven. Nejdrive nastavte URL NovuBuilder serveru.");
         }
         return {};
     }

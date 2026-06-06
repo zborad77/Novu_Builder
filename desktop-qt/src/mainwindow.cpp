@@ -27,16 +27,15 @@
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
 {
-    setWindowTitle("NOVU Builder");
+    setWindowTitle("NovuBuilder");
 
-    // Load server URL from settings; prompt setup on first launch
-    QSettings settings("NOVU", "NovuBuilder");
+    // Load server URL from settings; fall back to localhost dev default
+    QSettings settings("NovuBuilder", "NovuBuilder");
     const QString savedUrl = settings.value("server/url").toString();
-    if (savedUrl.isEmpty()) {
-        openServerSetupDialog(true);
-    } else {
-        ApiService::setGlobalBaseUrl(savedUrl);
-    }
+    const QString effectiveUrl = savedUrl.isEmpty()
+        ? QStringLiteral("http://localhost:8000/api/v1")
+        : savedUrl;
+    ApiService::setGlobalBaseUrl(effectiveUrl);
 
     m_stack = new QStackedWidget(this);
     m_loginView = new LoginView(this);
@@ -47,7 +46,13 @@ MainWindow::MainWindow(QWidget *parent)
     setCentralWidget(m_stack);
     switchToLoginMode();
 
+    m_loginView->setServerUrl(effectiveUrl);
     connect(m_loginView, &LoginView::loginRequested, this, &MainWindow::handleLoginRequested);
+    connect(m_loginView, &LoginView::changeServerRequested, this, [this]() {
+        openServerSetupDialog(false);
+        QSettings s("NovuBuilder", "NovuBuilder");
+        m_loginView->setServerUrl(s.value("server/url").toString());
+    });
 }
 
 void MainWindow::handleLoginRequested(const QString &email, const QString &password)
@@ -116,7 +121,7 @@ QWidget *MainWindow::createWorkspaceShell()
     sidebarLayout->setContentsMargins(18, 18, 18, 18);
     sidebarLayout->setSpacing(12);
 
-    auto *brand = new QLabel("NOVU", sidebar);
+    auto *brand = new QLabel("NovuBuilder", sidebar);
     brand->setObjectName("brandLabel");
     sidebarLayout->addWidget(brand);
 
@@ -145,13 +150,13 @@ QWidget *MainWindow::createWorkspaceShell()
 
     auto *content = new QWidget(workspace);
     auto *contentLayout = new QVBoxLayout(content);
-    contentLayout->setContentsMargins(24, 20, 24, 24);
-    contentLayout->setSpacing(18);
+    contentLayout->setContentsMargins(16, 12, 16, 14);
+    contentLayout->setSpacing(10);
 
     auto *header = new QFrame(content);
     header->setObjectName("headerCard");
     auto *headerLayout = new QHBoxLayout(header);
-    headerLayout->setContentsMargins(20, 16, 20, 16);
+    headerLayout->setContentsMargins(0, 0, 0, 10);
 
     auto *titleColumn = new QVBoxLayout();
     m_workspaceTitleLabel = new QLabel("Zatim neni aktivni zakazka", header);
@@ -164,7 +169,7 @@ QWidget *MainWindow::createWorkspaceShell()
     titleColumn->addWidget(m_workspaceTitleLabel);
     titleColumn->addWidget(m_workspaceSubtitleLabel);
 
-    auto *statusChip = new QLabel("Desktop v1", header);
+    auto *statusChip = new QLabel("NovuBuilder Desktop", header);
     statusChip->setObjectName("statusChip");
 
     auto *whatsThisButton = new QPushButton("?", header);
@@ -206,11 +211,12 @@ QWidget *MainWindow::createWorkspaceShell()
     headerLayout->addLayout(headerButtons, 0);
 
     auto *body = new QHBoxLayout();
-    body->setSpacing(18);
+    body->setSpacing(12);
 
     m_caseColumn = new QFrame(content);
     auto *caseColumn = m_caseColumn;
     caseColumn->setObjectName("panelCard");
+    caseColumn->setFixedWidth(192);
     auto *caseColumnLayout = new QVBoxLayout(caseColumn);
     caseColumnLayout->setContentsMargins(0, 0, 0, 0);
     m_caseListView = new CaseListView(caseColumn);
@@ -344,7 +350,7 @@ QWidget *MainWindow::createWorkspaceShell()
 
     workspace->setStyleSheet(R"(
         QWidget {
-            background: #f4f1ea;
+            background: #f0ece3;
             color: #243042;
             font-size: 14px;
         }
@@ -354,15 +360,17 @@ QWidget *MainWindow::createWorkspaceShell()
         }
         QLabel#brandLabel {
             color: #f5c28b;
-            font-size: 22px;
+            font-size: 18px;
             font-weight: 700;
-            letter-spacing: 1px;
+            letter-spacing: 2px;
+            background: transparent;
+            border: none;
         }
         QPushButton {
-            background: #f7efe4;
-            border: 1px solid #e6d4bc;
-            border-radius: 10px;
-            padding: 10px 12px;
+            background: #ede5d8;
+            border: 1px solid #d8cfc0;
+            border-radius: 8px;
+            padding: 8px 12px;
             text-align: left;
             font-weight: 600;
         }
@@ -370,6 +378,8 @@ QWidget *MainWindow::createWorkspaceShell()
             background: #293746;
             border: 1px solid #344454;
             color: #f7efe4;
+            border-radius: 8px;
+            padding: 9px 12px;
         }
         QFrame#sidebar QPushButton:disabled {
             background: #c97b3d;
@@ -381,36 +391,43 @@ QWidget *MainWindow::createWorkspaceShell()
             border-color: #c97b3d;
             color: #fff9f2;
         }
-        QFrame#headerCard, QFrame#panelCard {
-            background: #fffaf2;
-            border: 1px solid #eadcc8;
-            border-radius: 18px;
+        QFrame#headerCard {
+            background: transparent;
+            border: none;
+            border-bottom: 1px solid #ddd5c4;
+        }
+        QFrame#panelCard {
+            background: transparent;
+            border: none;
         }
         QLabel#pageTitle {
-            font-size: 28px;
+            font-size: 22px;
             font-weight: 700;
-            color: #1f2933;
+            color: #1a2330;
         }
         QLabel#subtitleLabel {
-            color: #607080;
+            color: #516070;
+            font-size: 13px;
         }
         QLabel#statusChip {
-            background: #f4e3cf;
-            color: #9c5d2d;
-            border-radius: 12px;
-            padding: 8px 12px;
-            font-weight: 700;
+            background: transparent;
+            color: #94a3b4;
+            padding: 0px 8px;
+            font-size: 12px;
+            font-weight: 600;
         }
         QPushButton#headerIconButton {
-            background: #f0e8da;
-            border: 1px solid #d9c9b0;
-            border-radius: 8px;
-            color: #6b4f2e;
-            font-weight: 700;
-            padding: 4px 10px;
+            background: transparent;
+            border: 1px solid #ccc4b4;
+            border-radius: 6px;
+            color: #516070;
+            font-weight: 600;
+            font-size: 12px;
+            padding: 4px 8px;
         }
         QPushButton#headerIconButton:hover {
-            background: #e8d9c4;
+            background: #e8dece;
+            color: #374858;
         }
     )");
 
@@ -535,7 +552,7 @@ QWidget *MainWindow::createWorkspaceShell()
     // Help dialog
     connect(helpButton, &QPushButton::clicked, this, [this]() {
         auto *dlg = new QDialog(this);
-        dlg->setWindowTitle(QString::fromUtf8("N\u00e1pov\u011bda \u2014 FotoNab\u00eddka Desktop"));
+        dlg->setWindowTitle(QString::fromUtf8("N\u00e1pov\u011bda \u2014 NovuBuilder"));
         dlg->setMinimumSize(520, 480);
         auto *dlgLayout = new QVBoxLayout(dlg);
         dlgLayout->setContentsMargins(24, 20, 24, 20);
@@ -607,7 +624,7 @@ QWidget *MainWindow::createWorkspaceShell()
     // Troubleshooting dialog
     connect(troubleshootButton, &QPushButton::clicked, this, [this]() {
         auto *dlg = new QDialog(this);
-        dlg->setWindowTitle(QString::fromUtf8("\u0158e\u0161en\u00ed pot\u00ed\u017e\u00ed \u2014 FotoNab\u00eddka Desktop"));
+        dlg->setWindowTitle(QString::fromUtf8("\u0158e\u0161en\u00ed pot\u00ed\u017e\u00ed \u2014 NovuBuilder"));
         dlg->setMinimumSize(540, 500);
         auto *dlgLayout = new QVBoxLayout(dlg);
         dlgLayout->setContentsMargins(24, 20, 24, 20);
@@ -935,7 +952,7 @@ bool MainWindow::confirmNavigateAway()
 
 void MainWindow::openServerSetupDialog(bool firstTime)
 {
-    QSettings settings("NOVU", "NovuBuilder");
+    QSettings settings("NovuBuilder", "NovuBuilder");
     const QString currentUrl = settings.value("server/url").toString();
 
     ServerSetupDialog dlg(currentUrl, this);
