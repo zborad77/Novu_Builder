@@ -1,0 +1,32 @@
+{
+  "registry_version": 1,
+  "app": "NovuBuilder",
+  "description": "Components shipped with the Novu Builder desktop client besides Qt (Qt is detected from the deployed files by make_licenses.py). The client is own C++ code on Qt Widgets + Network only: no .qrc resources, no bundled fonts, icons or images, no third-party source compiled in (checked in src/desktop/src, 2026-11-12).",
+  "qt_private_apis": [],
+  "eula_file": null,
+  "components": [
+    {
+      "id": "novubuilder",
+      "kind": "own",
+      "name": "Novu Builder desktop client",
+      "copyright": "Copyright (c) 2026 Novusion",
+      "file_patterns": ["NovuBuilder.exe", "version.json", "install.manifest"]
+    },
+    {
+      "id": "msvc-runtime",
+      "name": "Microsoft Visual C++ Redistributable (app-local CRT)",
+      "version": "14.51",
+      "copyright": "Copyright (c) Microsoft Corporation",
+      "notice": "Distributable Code under the Microsoft Visual Studio licence terms; redistributed unmodified from the toolset's Microsoft.VC145.CRT folder.",
+      "file_patterns": ["msvcp140*.dll", "vcruntime140*.dll", "concrt140.dll"]
+    },
+    {
+      "id": "windows-icu",
+      "name": "ICU common library (copy of the Windows system icuuc.dll, brought by windeployqt)",
+      "spdx": "Unicode-3.0",
+      "copyright": "Copyright (c) Unicode, Inc. and others; binary by Microsoft Corporation",
+      "notice": "Windows 10 1903+ ships its own copy; stop shipping it after a start test on the oldest supported Windows.",
+      "file_patterns": ["icuuc.dll", "icuin.dll", "icu.dll"]
+    }
+  ]
+}
