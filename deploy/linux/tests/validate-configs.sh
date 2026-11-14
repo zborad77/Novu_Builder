@@ -228,6 +228,21 @@ server {
 }
 NGX
 printf 'server_tokens on;\n' > /etc/nginx/conf.d/novuserver-http.conf
+# Edge vhosts through edge_listen_filter exactly as install_nginx does: the shared
+# :443 socket keeps the foreign protocol options (here without http2).
+filt="$(body foreign_nginx_confs); $(body foreign_https_listen); $(body edge_listen_filter); NC_NGINX_SHARED=1; edge_listen_filter"
+for v in nc-edge-public.conf nc-edge-webapp.conf; do
+  bash -c "$filt" < "$D/nginx/$v" > "/etc/nginx/conf.d/$v"
+done
+grep -qE '^[[:space:]]*listen[^;#]*443 ssl;' /etc/nginx/conf.d/nc-edge-public.conf \
+  && ! grep -qE '^[[:space:]]*listen[^;#]*http2' /etc/nginx/conf.d/nc-edge-public.conf /etc/nginx/conf.d/nc-edge-webapp.conf \
+  && ok "edge_listen_filter: foreign :443 without http2 → own vhosts without http2" || bad "edge_listen_filter does not follow the foreign :443 options"
+sed -i 's/listen \(.*443 ssl\) default_server;/listen \1 http2 default_server;/' /etc/nginx/sites-enabled/novuserver
+bash -c "$filt" < "$D/nginx/nc-edge-public.conf" | cmp -s - "$D/nginx/nc-edge-public.conf" \
+  && ok "edge_listen_filter: foreign :443 with http2 → unchanged" || bad "edge_listen_filter strips http2 although the foreign :443 has it"
+sed -i 's/ http2 default_server;/ default_server;/' /etc/nginx/sites-enabled/novuserver
+bash -c "$(body foreign_nginx_confs); $(body foreign_https_listen); $(body edge_listen_filter); NC_NGINX_SHARED=0; edge_listen_filter" < "$D/nginx/nc-edge-public.conf" \
+  | cmp -s - "$D/nginx/nc-edge-public.conf" && ok "edge_listen_filter: dedicated nginx → unchanged" || bad "edge_listen_filter changes a dedicated nginx"
 foreign_sum=$(cat /etc/nginx/sites-enabled/novuserver /etc/nginx/conf.d/novuserver-http.conf /etc/nginx/sites-available/default | sha256sum)
 if nginx -t -q 2>/tmp/nginx-shared.txt; then ok "nginx -t (shared with foreign vhosts and default_server)"; else bad "nginx -t shared: $(cat /tmp/nginx-shared.txt)"; fi
 if grep -q '\[warn\]' /tmp/nginx-shared.txt; then bad "nginx -t shared warnings: $(grep '\[warn\]' /tmp/nginx-shared.txt | head -n 2)"; else ok "nginx -t shared without warnings"; fi
@@ -262,7 +277,7 @@ rm -rf /etc/novuserver-test /var/www/letsencrypt/.well-known
 # Installer: own nc-*.conf files only, foreign files never overwritten, catch-all
 # and removal of the distribution default only on a dedicated nginx.
 inst=$(body install_nginx)
-other=$(printf '%s\n' "$inst" | grep -oE '/etc/nginx/conf\.d/[^ ]+' | grep -vE '^/etc/nginx/conf\.d/(00-)?nc-[a-z-]+\.conf$' || true)
+other=$(printf '%s\n' "$inst" | grep -oE '/etc/nginx/conf\.d/[A-Za-z0-9._-]+' | grep -vE '^/etc/nginx/conf\.d/(00-)?nc-[a-z-]+\.conf$' || true)
 [ -z "$other" ] && ok "install_nginx writes only nc-*.conf in conf.d" || bad "install_nginx writes foreign names: $other"
 body install_file | grep -q 'nc-new' && ok "install_file never overwrites a foreign file (.nc-new)" || bad "install_file may overwrite foreign files"
 printf '%s\n' "$inst" | grep -B3 'install_file .*nc-edge-default.conf' | grep -q 'else' \

@@ -158,6 +158,30 @@ foreign_nginx_confs() {
   return 0
 }
 
+# Direktivy listen cizích vhostů na portu 443 (sdílený nginx).
+foreign_https_listen() {
+  local f
+  while IFS= read -r f; do
+    grep -hE '^[[:space:]]*listen[[:space:]]+([^;#]*:)?443([[:space:]][^;#]*)?;' "$f" 2>/dev/null || true
+  done < <(foreign_nginx_confs)
+  return 0
+}
+
+# Filtr vhostů edge (stdin → stdout). Volby protokolu (http2) patří socketu, ne
+# vhostu: na sdíleném nginx je převezmeme od cizích vhostů na 443. Jinak nginx
+# hlásí "protocol options redefined" a cizím vhostům by se zapnulo HTTP/2 (T5.3).
+edge_listen_filter() {
+  local l
+  if [ "$NC_NGINX_SHARED" = 1 ]; then
+    l=$(foreign_https_listen)
+    if [ -n "$l" ] && ! printf '%s\n' "$l" | grep -qw http2; then
+      sed -E 's/^([[:space:]]*listen[[:space:]][^;#]*443 ssl) http2;/\1;/'
+      return 0
+    fi
+  fi
+  cat
+}
+
 # ── soubory ───────────────────────────────────────────────────────────────────
 
 # Evidence souborů, které instalátor vytvořil: jen ty smí příště aktualizovat.
@@ -937,12 +961,16 @@ install_nginx() {
   install_file "$DEPLOY_DIR/nginx/nc-http-common.conf" /etc/nginx/conf.d/00-nc-http-common.conf 0644 root:root
   has_core && install_file "$DEPLOY_DIR/nginx/nc-core-private.conf" /etc/nginx/conf.d/nc-core-private.conf 0644 root:root
   if has_edge; then
+    if [ "$NC_NGINX_SHARED" = 1 ] && [ -n "$(foreign_https_listen)" ] && ! foreign_https_listen | grep -qw http2; then
+      warn "cizí vhosty na 443 nemají http2: vhosty NovuConstructu se instalují bez http2 (sdílený socket)"
+    fi
     if [ -n "$NC_DOMAIN" ]; then
       [[ "$NC_DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || die "NC_DOMAIN má neplatné znaky"
       sed "s/server_name www\.example\.invalid example\.invalid;/server_name $NC_DOMAIN;/" "$DEPLOY_DIR/nginx/nc-edge-public.conf" \
-        | write_managed /etc/nginx/conf.d/nc-edge-public.conf 0644 root:root
+        | edge_listen_filter | write_managed /etc/nginx/conf.d/nc-edge-public.conf 0644 root:root
     else
-      install_file "$DEPLOY_DIR/nginx/nc-edge-public.conf" /etc/nginx/conf.d/nc-edge-public.conf 0644 root:root
+      edge_listen_filter < "$DEPLOY_DIR/nginx/nc-edge-public.conf" \
+        | write_managed /etc/nginx/conf.d/nc-edge-public.conf 0644 root:root
     fi
     if [ "$NC_NGINX_SHARED" = 1 ]; then
       # default_server patří vlastníkovi sdíleného nginx.
@@ -962,7 +990,7 @@ install_nginx() {
     if [ -n "$NC_APP_DOMAIN" ]; then
       [[ "$NC_APP_DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || die "NC_APP_DOMAIN má neplatné znaky"
       sed "s/server_name app\.example\.invalid;/server_name $NC_APP_DOMAIN;/" "$DEPLOY_DIR/nginx/nc-edge-webapp.conf" \
-        | write_managed /etc/nginx/conf.d/nc-edge-webapp.conf 0644 root:root
+        | edge_listen_filter | write_managed /etc/nginx/conf.d/nc-edge-webapp.conf 0644 root:root
     else
       warn "NC_APP_DOMAIN chybí: nginx vhost webové aplikace se neinstaluje"
     fi
