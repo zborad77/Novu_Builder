@@ -174,10 +174,32 @@ Pravidla jsou v `ops/alerting/alerts.yml`, jejich jednotkové testy v `ops/alert
 
 Limit handshaku se nastavuje v `/etc/novuconstruct/monitoring.env` (šablona `env/monitoring.env.example`): `NC_WG_HANDSHAKE_MAX_AGE` (výchozí 900 s, `0` alert vypne) a `NC_WG_HANDSHAKE_MAX_AGE_OVERRIDES="wg-nc-admin:0"` pro jednotlivá rozhraní. Neplatná hodnota → `nc-wg-metrics` skončí exit 2 a předchozí metriky ponechá; po 5 minutách hlásí `WireGuardMetricsStale`.
 
+## 4d. Zálohy DB a úložiště: `bin/nc-backup` (T7.1, F9.1)
+
+Jeden běh = jedna **sada** se společným ID (`<UTC čas>-<náhodná přípona>`). Všechny restic snapshoty sady nesou štítky `nc-set-<ID>` a `nc-scheduled` nebo `nc-predeploy`. Repozitář je šifrovaný (restic, heslo jen offline u vlastníka) a leží mimo server (jen `sftp:`, připnutý host key); jiný cíl skript odmítne (exit 2).
+
+| Část | Obsah | Pořadí |
+|---|---|---|
+| `nc-db` | `pg_dump -Fc` ověřený `pg_restore --list` + `dump.sha256` | 1. Alembic revize se čte před dumpem i po něm; změna (migrace během dumpu) = sada selže |
+| `nc-storage` | data a metadata Garage, předtím čerstvý `garage meta snapshot` | 2. až po dumpu: každý objekt, na který dump odkazuje, už ve snapshotu je |
+| `nc-config` | konfigurace bez secrets a bez privátních klíčů WireGuardu | 3. |
+| `nc-manifest` | `manifest.json`: ID sady, druh, Alembic revize, SHA aplikace (`/opt/novuconstruct/.nc-release`, jinak `deployed.env`, jinak git; neznámé = `unknown` + varování), cílové SHA, SHA-256 dumpu, ID snapshotů tří částí | 4. **poslední** – sada bez manifestu je neúplná a neobnovuje se |
+
+Po uložení skript ověří, že v repozitáři jsou všechny čtyři snapshoty sady, a teprve pak hlásí úspěch. ID sady vypíše (`NC_BACKUP_SET_ID=…`) a zapíše do `/var/lib/nc-backup/last-set.env`. Retence: plánované sady 7 denních / 4 týdenní / 6 měsíčních, předdeployové posledních `NC_BACKUP_PREDEPLOY_KEEP` (výchozí 10).
+
+```bash
+systemctl list-timers nc-backup.timer                               # plánovaná sada každou noc 02:30
+sudo /opt/novuconstruct/deploy/linux/bin/nc-backup pre-deploy <sha>  # ruční předdeployová sada (SHA, které se bude nasazovat)
+sudo /opt/novuconstruct/deploy/linux/bin/nc-backup check <ID sady>   # snapshoty jedné sady
+```
+
+Předdeployovou sadu je potřeba spustit ručně před `deploy.sh`; `deploy.sh` dál dělá vlastní lokální `pg_dump` (krok 4) jako pojistku pro rollback. Ověření na reálném serveru (první `init`, plánovaný běh, ruční sada, obnova) se dělá až při nasazení (T7.3).
+
 ## 5. Testy
 
 | Co | Jak |
 |---|---|
+| `nc-backup`: jedna sada se společným ID, manifest s Alembic revizí a SHA aplikace, pořadí dump → meta snapshot → objekty → manifest, ruční `pre-deploy`, migrace během dumpu, chybějící snapshot, odmítnutí lokálního repozitáře | `tests/backup_monitoring_test.sh` (stuby, součást `validate-configs.sh`) |
 | Zařazení všech rout, zóna × route, nezařazená route, CORS preflight, hlavičky nemění zónu | `pytest tests/test_route_exposure.py` |
 | JWT `iss`/`aud`/`iat`/`exp`, podpis, `alg=none`, token z jiné zóny, superadmin jen v admin zóně | `pytest tests/test_f3_jwt_zones.py` |
 | Proxy přes unix socket, podvržené `X-Forwarded-For` | `pytest tests/test_sa05_client_ip.py` |
