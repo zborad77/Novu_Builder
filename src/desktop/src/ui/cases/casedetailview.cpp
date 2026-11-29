@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 
+#include <QScopeGuard>
 #include <QApplication>
 #include <QBuffer>
 #include <QDialog>
@@ -1458,6 +1459,14 @@ void CaseDetailView::setCase(const QString &caseId)
         return;
     }
 
+    // The case already open: a refresh, which keeps unsaved offer edits. A
+    // full reload here overwrote them - from the image and analysis polls in
+    // the background, and from every workspace sync.
+    if (caseId == m_caseId && !m_currentCase.id.isEmpty()) {
+        refreshCurrentCase(true);
+        return;
+    }
+
     if (!m_caseId.isEmpty() && m_caseId != caseId) {
         stopImageStatusPolling();
         m_selectedImageId.clear();
@@ -1505,6 +1514,38 @@ void CaseDetailView::setCase(const QString &caseId)
 
 void CaseDetailView::applyCaseData(const CaseDto &caseDto)
 {
+    applyServerState(caseDto);
+    applyProposalEditors(caseDto);
+    m_isDirty = false;
+}
+
+void CaseDetailView::applyProposalEditors(const CaseDto &caseDto)
+{
+    m_currentProposalMaterialItems = caseDto.proposalMaterialItems;
+    m_proposalSubjectEdit->setText(caseDto.proposalSubject);
+    m_proposalSummaryEdit->setPlainText(caseDto.proposalSummary);
+    m_proposalLaborCostEdit->setText(formatDecimalForEdit(caseDto.proposalLaborCostLabel));
+    m_proposalMaterialCostEdit->setText(formatDecimalForEdit(caseDto.proposalMaterialCostLabel));
+    if (m_proposalTransportCostEdit) {
+        m_proposalTransportCostEdit->setText(formatDecimalForEdit(caseDto.proposalTransportCostLabel));
+    }
+    m_proposalAmortizationEdit->setText(formatDecimalForEdit(caseDto.proposalAmortizationLabel));
+    m_proposalMarginEdit->setText(formatDecimalForEdit(caseDto.proposalMarginLabel));
+    m_proposalSupplierEdit->setText(caseDto.proposalRecommendedSupplier);
+    m_proposalCompanyEdit->setText(caseDto.proposalRecommendedCompany);
+    m_proposalMaterialsList->clear();
+    if (m_currentProposalMaterialItems.isEmpty()) {
+        m_proposalMaterialsList->addItem(
+            QString::fromUtf8("N\u00e1vrh materi\u00e1lu se dopln\u00ed po zpracov\u00e1n\u00ed fotek."));
+    } else {
+        for (const auto &mat : m_currentProposalMaterialItems) {
+            m_proposalMaterialsList->addItem(formatMaterialItem(mat));
+        }
+    }
+}
+
+void CaseDetailView::applyServerState(const CaseDto &caseDto)
+{
     m_currentCase = caseDto;
     m_isReferenceDataset = caseDto.isReferenceDataset;
     m_source = caseDto.source.isEmpty() ? QStringLiteral("mobile") : caseDto.source;
@@ -1519,7 +1560,6 @@ void CaseDetailView::applyCaseData(const CaseDto &caseDto)
     m_currentRepairScope = caseDto.repairScope;
     m_currentProposalWorkItems = caseDto.proposalWorkItems;
     m_currentProposalMaterials = caseDto.proposalMaterials;
-    m_currentProposalMaterialItems = caseDto.proposalMaterialItems;
     m_expectedPrimaryFilename = caseDto.expectedPrimaryFilename;
     m_expectedAnalysisReferenceFilename = caseDto.expectedAnalysisReferenceFilename;
     m_referenceSourcePage = caseDto.referenceSourcePage;
@@ -1587,18 +1627,7 @@ void CaseDetailView::applyCaseData(const CaseDto &caseDto)
     m_workflowStatusValueLabel->setText(workflowSummaryLabel(caseDto));
     m_workflowBlockingReasonsValueLabel->setText(workflowBlockingReasonsLabel(caseDto.workflowBlockingReasons));
     updateReferenceTestContextLabel();
-    m_proposalSubjectEdit->setText(caseDto.proposalSubject);
-    m_proposalSummaryEdit->setPlainText(caseDto.proposalSummary);
-    m_proposalLaborCostEdit->setText(formatDecimalForEdit(caseDto.proposalLaborCostLabel));
-    m_proposalMaterialCostEdit->setText(formatDecimalForEdit(caseDto.proposalMaterialCostLabel));
-    if (m_proposalTransportCostEdit) {
-        m_proposalTransportCostEdit->setText(formatDecimalForEdit(caseDto.proposalTransportCostLabel));
-    }
-    m_proposalAmortizationEdit->setText(formatDecimalForEdit(caseDto.proposalAmortizationLabel));
-    m_proposalMarginEdit->setText(formatDecimalForEdit(caseDto.proposalMarginLabel));
     m_proposalTotalValueLabel->setText(caseDto.proposalTotalPriceLabel.isEmpty() ? "-" : caseDto.proposalTotalPriceLabel);
-    m_proposalSupplierEdit->setText(caseDto.proposalRecommendedSupplier);
-    m_proposalCompanyEdit->setText(caseDto.proposalRecommendedCompany);
     m_finalProposalStatusValueLabel->setText(finalProposalStatusLabel(finalProposalStatus));
     m_finalProposalVersionValueLabel->setText(caseDto.finalProposalDraftVersionLabel.isEmpty() ? "-" : caseDto.finalProposalDraftVersionLabel);
     m_finalProposalSubjectValueLabel->setText(caseDto.finalProposalSubject.isEmpty() ? "-" : caseDto.finalProposalSubject);
@@ -1612,15 +1641,6 @@ void CaseDetailView::applyCaseData(const CaseDto &caseDto)
         caseDto.proposalWorkItems.isEmpty()
             ? QString::fromUtf8("N\u00e1vrh praci se dopln\u00ed po zpracov\u00e1n\u00ed fotek.")
             : caseDto.proposalWorkItems.join(QString::fromUtf8(" \u2022 ")));
-    m_proposalMaterialsList->clear();
-    if (m_currentProposalMaterialItems.isEmpty()) {
-        m_proposalMaterialsList->addItem(
-            QString::fromUtf8("N\u00e1vrh materi\u00e1lu se dopln\u00ed po zpracov\u00e1n\u00ed fotek."));
-    } else {
-        for (const auto &mat : m_currentProposalMaterialItems) {
-            m_proposalMaterialsList->addItem(formatMaterialItem(mat));
-        }
-    }
 
     m_analysisId = caseDto.analysisId;
     if (m_overlayWidget) {
@@ -1734,8 +1754,45 @@ void CaseDetailView::applyCaseData(const CaseDto &caseDto)
         const bool dashCaseClosed = caseClosed;
         if (m_dashRunAnalysisButton) m_dashRunAnalysisButton->setEnabled(!caseDto.id.isEmpty());
     }
+}
 
-    m_isDirty = false;
+void CaseDetailView::refreshCurrentCase(bool includeImages)
+{
+    if (m_caseId.isEmpty()) {
+        return;
+    }
+    CasesApi casesApi;
+    CaseDetailViewModel viewModel;
+    const auto caseDto = viewModel.loadCase(m_caseId, casesApi);
+
+    if (ApiClient::sessionExpired()) {
+        emit sessionExpired();
+        return;
+    }
+    if (caseDto.id.isEmpty() && !viewModel.errorMessage().isEmpty()) {
+        m_errorLabel->setText(viewModel.errorMessage());
+        m_errorLabel->show();
+        return;
+    }
+    m_errorLabel->hide();
+
+    applyServerState(caseDto);
+    if (!m_isDirty) {
+        applyProposalEditors(caseDto);
+        // setPlainText() raises textChanged, which marks the view dirty; the
+        // editors now hold exactly the server's offer.
+        m_isDirty = false;
+    }
+
+    if (!includeImages) {
+        return;
+    }
+    QString imageErrorMessage;
+    if (!refreshImagesFromBackend(&imageErrorMessage)) {
+        setImageHintMessage(imageErrorMessage, true);
+        return;
+    }
+    updateImagesPanel();
 }
 
 bool CaseDetailView::hasUnsavedChanges() const
@@ -2035,7 +2092,12 @@ void CaseDetailView::updateImagesPanel()
     }
 
     ImagesApi imagesApi;
-    for (const auto &image : m_images) {
+    // A copy: fetchImageData() runs a nested event loop, and a poll in it may
+    // replace m_images.
+    const auto images = m_images;
+    const bool wasBusy = m_imagesBusy;
+    m_imagesBusy = true;
+    for (const auto &image : images) {
         QStringList tooltipLines;
         tooltipLines << image.originalFilename;
         if (!image.processingStatus.isEmpty()) {
@@ -2073,6 +2135,7 @@ void CaseDetailView::updateImagesPanel()
         m_thumbnailStripLayout->addWidget(thumbnailButton);
         m_thumbnailButtons.push_back(thumbnailButton);
     }
+    m_imagesBusy = wasBusy;
 
     if (m_thumbnailStripWidget) {
         m_thumbnailStripWidget->adjustSize();
@@ -2496,7 +2559,7 @@ void CaseDetailView::uploadPreparedLocalImages()
 
     updateImagesPanel();
     updatePendingLocalImagesPanel();
-    setCase(m_caseId);
+    refreshCurrentCase(true);
 
     if (hasPendingServerImageStatuses(m_images)) {
         startImageStatusPolling();
@@ -2623,8 +2686,10 @@ void CaseDetailView::exportAsZip()
         ++errors;
     }
 
-    // 2. Download images (previews)
-    for (const auto &image : m_images) {
+    // 2. Download images (previews) - from a copy: each download runs a
+    // nested event loop, and a poll in it may replace m_images.
+    const auto exportImages = m_images;
+    for (const auto &image : exportImages) {
         if (image.previewUrl.isEmpty()) { continue; }
         const auto imgBytes = imagesApi.fetchImageData(image.previewUrl, &errorMessage);
         if (ApiClient::sessionExpired()) { emit sessionExpired(); return; }
@@ -2852,6 +2917,14 @@ void CaseDetailView::pollImageStatuses()
         stopImageStatusPolling();
         return;
     }
+    // Fired from inside the nested event loop of an API call that is
+    // rebuilding or re-reading the images: that run owns m_images now, and the
+    // next tick polls instead.
+    if (m_imagesBusy) {
+        return;
+    }
+    m_imagesBusy = true;
+    const auto releaseImages = qScopeGuard([this]() { m_imagesBusy = false; });
 
     if (m_remainingImagePollAttempts <= 0) {
         stopImageStatusPolling();
@@ -2871,7 +2944,7 @@ void CaseDetailView::pollImageStatuses()
     }
 
     updateImagesPanel();
-    setCase(m_caseId);
+    refreshCurrentCase(false);      // the images were read just above
 
     if (hasPendingServerImageStatuses(m_images)) {
         setImageHintMessage(
@@ -2943,7 +3016,7 @@ void CaseDetailView::confirmSelectionArea()
 
     setImageHintMessage("Oblast opravy byla ulozena.");
     m_overlayWidget->clearSelection();
-    setCase(m_caseId); // znovu nacte data i s aktualizovanou plochou
+    refreshCurrentCase(true); // znovu nacte data i s aktualizovanou plochou
 }
 
 void CaseDetailView::startAnalysisPolling(const QString &jobId)
@@ -2994,7 +3067,7 @@ void CaseDetailView::pollAnalysisStatus()
     if (status == "completed") {
         stopAnalysisPolling();
         m_analysisJobStatusLabel->setText("Analyza dokoncena. Nacitam vysledky...");
-        setCase(m_caseId); // reload all — fills findings tab
+        refreshCurrentCase(true); // fills the findings tab, keeps unsaved offer edits
         m_analysisJobStatusLabel->setText("Analyza dokoncena. Vysledky jsou k dispozici.");
         m_runAnalysisButton->setEnabled(true);
     } else if (status == "failed") {
@@ -3018,7 +3091,10 @@ bool CaseDetailView::refreshImagesFromBackend(QString *errorMessage)
 {
     CaseDetailViewModel viewModel;
     ImagesApi imagesApi;
+    const bool wasBusy = m_imagesBusy;
+    m_imagesBusy = true;
     const auto images = viewModel.loadCaseImages(m_caseId, imagesApi);
+    m_imagesBusy = wasBusy;
     if (!viewModel.imageErrorMessage().isEmpty()) {
         if (errorMessage) {
             *errorMessage = viewModel.imageErrorMessage();

@@ -76,6 +76,15 @@ private:
     void setSelectedImageById(const QString &imageId, bool autoPromoteToPrimary = true);
     void setImageHintMessage(const QString &message, bool isError = false);
     void applyCaseData(const CaseDto &caseDto);
+    // The two domains applyCaseData() is made of: what the server decides
+    // (status, analysis, dashboard, final proposal, actions) and the offer the
+    // user edits (the proposal editors and the material items).
+    void applyServerState(const CaseDto &caseDto);
+    void applyProposalEditors(const CaseDto &caseDto);
+    // Re-reads the open case for a background or follow-up refresh. The
+    // server state is always applied; the offer editors only while they hold
+    // no unsaved edits.
+    void refreshCurrentCase(bool includeImages);
     void selectAdjacentImage(int step);
     void autoSetDisplayedImageAsPrimary();
     void selectLocalImages();
@@ -204,6 +213,10 @@ private:
     QLabel *m_analysisJobStatusLabel = nullptr;
     QString m_source; // "mobile" | "desktop"
     bool m_isDirty = false;
+    // The image list is being rebuilt or re-read. Both run synchronous API
+    // calls, whose nested event loop lets the polling timer fire inside them;
+    // a poll then must not reassign m_images under the running iteration.
+    bool m_imagesBusy = false;
     bool m_isReadOnly = false;
     QLabel *m_readOnlyBanner = nullptr;
     QPushButton *m_editUnlockButton = nullptr;
