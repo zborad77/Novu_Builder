@@ -22,8 +22,22 @@ Desktop je mimo výchozí běh, protože vyžaduje konkrétní instalaci Qt a MS
 
 ## Validace
 
-- Build: **nespuštěno**. Runtime zamítl `cmd.exe /c build.bat`, protože vyžaduje ruční schválení.
-- Testy: nespuštěny.
+- Build (historicky, NC-001B): **nespuštěno**. Runtime zamítl `cmd.exe /c build.bat`, protože vyžaduje ruční schválení.
+- Build (TK-00041, 2026-11-08, HEAD `e3ddca4` + necommitnuté TEMP/TMP): `.\build.bat` → **exit 0**
+  (`compileall`, `ruff` „All checks passed!“, `mypy` „no issues found in 224 source files“,
+  `lint-imports` 1 kept / 0 broken, `tsc -b && vite build` 259 modulů). Původně blokovaný krok build tím běží.
+- Testy (TK-00041, 2026-11-08): viz `INTEGRATION_REPORT.md` §8.1, kola 4 a 5. Kolo 5: `.\test.bat` → exit 1,
+  1857 passed / 16 failed / 17 errors; selhání jsou 503 z chybějícího lokálního Redis (CI ho má jako službu).
+- Build (TK-00041, kolo 5): `.\build.bat` → **exit 0** nad stejným stavem.
+
+## Dočasné soubory (TK-00041)
+
+Oba skripty nastavují `TEMP`/`TMP` na `build\tmp` uvnitř repozitáře (adresář vytvoří, chyba `mkdir` → exit 1),
+aby nástroje (npm, vite, mypy, MSVC) nezapisovaly do profilu uživatele. Kořenový `/build/` je v `.gitignore`.
+Ověřené výstupní cesty: `build/tmp` (`.gitignore:/build/`), `src/frontend/dist/` (ignorováno),
+`src/backend/.mypy_cache/` (vlastní `.gitignore`), pytest si TEMP přesměruje sám do
+`src/backend/.tmp_test_runtime/session_*/` (`conftest.py`, ignorováno `**/session_*/`); `.pytest_cache` nevzniká
+(`-p no:cacheprovider`). `src/desktop/build.bat` má vlastní `build/` v `src/desktop/` – mimo rozsah.
 
 ## Rizika a navazující kroky
 

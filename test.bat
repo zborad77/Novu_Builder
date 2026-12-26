@@ -18,6 +18,12 @@ setlocal EnableExtensions
 :: ============================================================
 
 set "ROOT=%~dp0"
+
+:: Docasne soubory nastroju (npm, eslint, Python mimo conftest) jen uvnitr repozitare.
+set "TEMP=%ROOT%build\tmp"
+set "TMP=%ROOT%build\tmp"
+if not exist "%TEMP%" mkdir "%TEMP%" || exit /b 1
+
 set "VENV=%ROOT%src\backend\.venv\Scripts"
 set "TARGET=%~1"
 if "%TARGET%"=="" set "TARGET=default"

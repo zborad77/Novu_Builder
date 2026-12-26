@@ -67,6 +67,9 @@ docs/.pdf-build/
 src/backend/tmp_test_runtime/
 src/backend/tmp_*
 
+# Kořenový build/ (TEMP/TMP build.bat a test.bat = build/tmp) – jen lokální výstupy
+/build/
+
 # =========================================
 # RUNTIME STATE (NEVER VERSION)
 # =========================================

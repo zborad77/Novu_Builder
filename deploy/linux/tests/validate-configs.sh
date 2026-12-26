@@ -525,6 +525,17 @@ for u in nc-garage novuconstruct nc-gateway; do
   runuser -u "$u" -- cat /etc/nc-garage/secrets/GARAGE_RPC_SECRET >/dev/null 2>&1 && bad "$u reads the Garage RPC secret"
 done
 ok "Garage RPC secret readable only by root / PID 1"
+# TK-00046: the S3 pair created by Garage ("GK…") is never replaced by a random value.
+CS=/etc/novuconstruct/secrets
+cp -p "$CS/S3_ACCESS_KEY_ID" /tmp/s3id.orig; cp -p "$CS/S3_SECRET_ACCESS_KEY" /tmp/s3sk.orig
+printf 'GK0123456789abcdef01234567' > "$CS/S3_ACCESS_KEY_ID"
+printf '%064d' 7 > "$CS/S3_SECRET_ACCESS_KEY"
+for name in S3_SECRET_ACCESS_KEY S3_ACCESS_KEY_ID; do
+  sh "$G" --rotate "$name" >/dev/null 2>&1 && bad "nc-gen-secrets rotated the Garage-managed $name"
+done
+[ "$(cat "$CS/S3_ACCESS_KEY_ID")" = GK0123456789abcdef01234567 ] && [ "$(cat "$CS/S3_SECRET_ACCESS_KEY")" = "$(printf '%064d' 7)" ] \
+  && ok "nc-gen-secrets --rotate keeps the Garage S3 key" || bad "nc-gen-secrets --rotate changed the Garage S3 key"
+cp -p /tmp/s3id.orig "$CS/S3_ACCESS_KEY_ID"; cp -p /tmp/s3sk.orig "$CS/S3_SECRET_ACCESS_KEY"; rm -f /tmp/s3id.orig /tmp/s3sk.orig
 body cmd_start | grep -q 'NC_OBJECT_STORAGE_READY' && bad "nc-provision start still needs NC_OBJECT_STORAGE_READY" || ok "nc-provision start without manual NC_OBJECT_STORAGE_READY"
 body cmd_install | grep -q '^  install_object_storage$' && ok "nc-provision install installs the object store" || bad "nc-provision install skips the object store"
 body install_garage_binary | grep -q 'NC_GARAGE_SHA256' && ok "Garage binary verified against NC_GARAGE_SHA256" || bad "Garage binary not verified"

@@ -361,6 +361,270 @@ uživatelem, technická překážka v repozitáři (chybějící skript, LF konc
 `node_modules`) nebyla nalezena. Dočasné výstupy buildu (TEMP/TMP) mají jít do `build/tmp` uvnitř
 repozitáře; `build/` zatím neexistuje.
 
+**Kolo 4 (run-12435836-6534, 2026-11-08).** Výchozí stav: HEAD `e3ddca44b3c10cfcd964f2bc2d1cac65f5e14144`,
+větev `feat/nc-007-secure-web-platform`, index prázdný, `stash@{0}` = `614a92a34453c03fae6e27f7370e49a32510e733`
+(před i po běhu beze změny, bez `pop`/`drop`). `.gitattributes`, `.coverage`, `.novu/`, `build.bat`, `test.bat`,
+N11 (`f98f9ad`), `AGENTS.md`/`CLAUDE.md` a dokumentace kol 1–3 jsou už commitnuté (`dc355c6`, `9028379`,
+`7df38a0`, `f98f9ad`, `e3ddca4`). Necommitnuté zbyly jen `.gitignore` (`/build/`), `build.bat` a `test.bat`
+(`TEMP`/`TMP` = `build\tmp`). Nic se nemazalo; žádný worktree ani výstup mimo repozitář.
+
+| Položka | Rozhodnutí | Ověření |
+|---|---|---|
+| `.gitignore` `/build/` | **zahrnuto do TK-00041** | `git check-ignore -v build/tmp/x` → `.gitignore:71:/build/`; `git ls-files build` prázdné |
+| `build.bat`, `test.bat` – `TEMP`/`TMP` | **zahrnuto do TK-00041** | Skutečný běh níže; `build/tmp` obsahuje jen `node-compile-cache` a dočasné soubory nástrojů |
+| `src/backend/.coverage` | ignorováno, nesledováno | `git check-ignore -v` → `.gitignore:31:.coverage`; `git ls-files` prázdné |
+| `.gitattributes` | beze změny (commit `dc355c6`) | `*.bat`/`*.cmd` `eol=crlf` platí; skripty běží v `cmd.exe` |
+| N11 `test_case_transition_effects.py` | beze změny (commit `f98f9ad`) | Neopakováno; runtime ověření na PostgreSQL zůstává v T3 |
+| `src/backend/.tmp_test_runtime/session_*` | ponecháno (ignorováno) | Starší relace pytestu z dřívějších běhů; nemažou se automaticky |
+
+Validace (skutečně spuštěno):
+
+| Příkaz | Exit | Výsledek |
+|---|---|---|
+| `.\build.bat` (default = backend + frontend) | **0** | `ruff` OK, `mypy` 0 chyb / 224 souborů, `lint-imports` 1 kept / 0 broken, `vite build` OK – **blokovaný krok build běží** |
+| `.\test.bat frontend` | **0** | `check:contracts` OK, `eslint --max-warnings 0` OK |
+| `.\test.bat` (default) | **nedokončeno** | pytest (SQLite, izolovaný `conftest`) zastaven časovým limitem nástroje (~20 min) na ~82 %; do té doby průběžný výstup ukazuje **selhání (F) a chyby (E)** – kolem 15 %, 22 %, 34–41 % a 57–60 %. Názvy testů pytest vypisuje až na konci, proto nejsou známé. `export_contracts --check` a `test.bat backend` se tím nespustily. |
+
+Backendové testy tedy **nejsou PASS**. Změna `TEMP`/`TMP` v `test.bat` je nezpůsobuje: `conftest.py` si `TEMP`/`TMP`
+sám přepisuje do `.tmp_test_runtime/session_*/tmp`. Příčinu F/E je třeba dohledat samostatně během
+`test.bat backend` bez časového limitu (odhad > 40 min) – navazující krok, mimo úklid pracovní kopie.
+
+**Kolo 5 (run-08a40e49-b4e0, 2026-11-08).** Výchozí stav shodný s kolem 4: HEAD `e3ddca4`, `stash@{0}` =
+`614a92a34453c03fae6e27f7370e49a32510e733` (před i po běhu), necommitnuté jen `.gitignore`, `build.bat`, `test.bat`
+a tento dokument + `BUILD_SCRIPT_NOTES.md`. Nic se nemazalo.
+
+| Příkaz | Exit | Výsledek |
+|---|---|---|
+| `.\build.bat` (default) | **0** | `ruff` OK, `mypy` 0 chyb / 224 souborů, `lint-imports` 1 kept / 0 broken, `vite build` 259 modulů |
+| `.\test.bat` (default, bez časového limitu) | **1** | pytest doběhl za 24 min: **1857 passed, 16 failed, 17 errors, 7 skipped**; `export_contracts --check` a frontend se po selhání nespustily |
+
+Příčina F/E: všechna selhání vracejí 503 – `Analysis queue is unavailable.`, `Heavy work queue is unavailable.`
+nebo `/health`/`/ready` 503 (`test_d1_e2e_analysis_flow`, `test_e2e_security_regression`, `test_e2e_tenant_isolation`,
+`test_chaos_failure_scenarios`, `test_operational_resilience_drill`, `test_backend_smoke_guards`,
+`test_f03_photo_ownership_purge`, `test_offer_worker_readiness`). Log ukazuje `startup.worker_detection_skipped reason=no_redis`:
+lokálně neběží Redis, kdežto CI job `test` má službu `redis:7-alpine` a `REDIS_URL` (`.github/workflows/ci.yml`).
+Jde o závislost testů na Redis, ne o důsledek úklidu (`TEMP`/`TMP` conftest přepisuje). **Backendové testy nejsou PASS**;
+navazující krok: spustit `test.bat backend` s dostupným Redis (nebo rozhodnout o in-memory náhradě fronty v testech) – mimo TK-00041.
+
+Rozhodnutí o zbývajících změnách: `.gitignore` (`/build/`), `build.bat`, `test.bat` (`TEMP`/`TMP` = `build\tmp`) a oba
+dokumenty patří do TK-00041 a jsou připravené ke commitu `[TK-00041]`; commit čeká na schválení uživatele
+(runtime `git add`/`git commit` zamítl bez schválení). Jiné necommitnuté ani nesledované soubory nejsou.
+
+### 8.2 DEP-1 – posouzení nálezů Pillow a seroval (TK-00029, 2026-11-08)
+
+Výchozí stav: HEAD `e3ddca44b3c10cfcd964f2bc2d1cac65f5e14144`, větev `feat/nc-007-secure-web-platform`.
+Necommitnuté změny z TK-00041 (`.gitignore`, `build.bat`, `test.bat`, `BUILD_SCRIPT_NOTES.md`, tento report)
+zůstaly beze změny (bez resetu, stash a commitu). Nástroje: Node v24.14.0, pip-audit 2.9.0 a pip 26.0.1
+v `src/backend/.venv`. Převzaté údaje (Pillow 24 GHSA, seroval 1 critical) jsou vstupem posouzení, ne důkazem.
+
+**Audity – BLOCKED (nespuštěno, čeká na schválení příkazu):**
+
+| Kontrola | Příkaz | Výsledek |
+|---|---|---|
+| pip-audit backend | `src/backend: .venv\Scripts\pip-audit.exe -r requirements.txt --progress-spinner=off` | **BLOCKED** – runtime příkaz odmítl bez schválení, exit kód nevznikl |
+| npm audit frontend | `src/frontend: npm audit --omit=dev --json` | **BLOCKED** – runtime: „This command requires approval“, exit kód nevznikl |
+
+Oznámení GHSA tedy **nejsou ověřena** a žádný nález není potvrzený ani vyvrácený. Nejde o PASS.
+
+**Pillow**
+- Verze: `src/backend/requirements.txt:16` `Pillow==12.3.0`; nainstalováno `pillow-12.3.0.dist-info` v `src/backend/.venv`.
+  Gateway (`src/gateway/requirements*.txt`) Pillow nemá.
+- Cesta: přímá runtime závislost backendu (API i worker image), prostředí prod/dev.
+- Dosažitelnost: **ano, z nedůvěryhodného vstupu** – fotky nahrané autentizovaným uživatelem
+  (`app/modules/media/photo_service.py`) procházejí v `app/platform/storage/local_photo_storage.py`
+  funkcemi `validate_image_format` (`Image.open` + `load()` + `verify()`), `resize_image_bytes`
+  (`thumbnail` LANCZOS, uložení JPEG/PNG/WEBP) a `get_image_dimensions`. Povoleny jsou jen formáty
+  JPEG/PNG/WEBP; `DecompressionBombWarning` je povýšen na chybu, limit velikosti uploadu platí předem.
+  Zranitelnosti v dekodérech JPEG/PNG/WEBP nebo v resample/save by tedy byly dosažitelné;
+  v jiných dekodérech (formát se odmítá až po `Image.open`) jen v rozsahu detekce hlavičky.
+- Rozhodnutí: **bez změny kódu** – nález není ověřen (audit BLOCKED). Zbývající riziko: vysoká
+  dosažitelnost; pokud audit oznámení potvrdí, jde o prioritní upgrade (`requirements.txt`, testy
+  `test_r15_image_resize.py`, `test_upload_security.py`, `test_upload_size_limit.py`, `test_nc007_file_streaming.py`).
+
+**seroval**
+- Verze: `src/frontend/package-lock.json` `node_modules/seroval` 1.5.2 (+ `seroval-plugins` 1.5.2), bez příznaku `dev`;
+  shodně nainstalováno v `node_modules`. Jiný lock s seroval není (`novu-mobile/` je zmrazený a seroval neobsahuje).
+- Cesta: `@tanstack/react-router` 1.168.22 (přímá runtime závislost) → `@tanstack/router-core` 1.168.15
+  (`seroval ^1.5.0`, `seroval-plugins ^1.5.0`).
+- Dosažitelnost: seroval importuje jen `router-core/dist/esm/ssr/serializer/*` (SSR dehydratace/hydratace
+  a server functions). Admin portál je čistá SPA (Vite, bez SSR): `src/frontend/src`, `vite.config.*` ani
+  `index.html` nepoužívají `hydrate`, `ssr`, `renderToString`, `createServerFn` ani seroval; aktuální
+  `dist/assets/*.js` řetězec `seroval` neobsahuje. Deserializace nedůvěryhodných dat seroval v aplikaci
+  neprobíhá → **nedosažitelné** v prod i dev; jde o přenášený, nepoužívaný kód.
+- Rozhodnutí: **bez změny kódu** – nález neověřen (BLOCKED) a nedosažitelný. Případný upgrade by šel
+  přes `@tanstack/react-router`/`router-core` v locku; plošný upgrade routeru je mimo rozsah.
+
+Upgrade neproběhl, proto ruff/mypy/pytest/typecheck/build pro DEP-1 **NOT RUN – DEPENDS ON** potvrzení nálezu.
+Navazující krok: spustit oba audity se schválením a síťovým přístupem a podle výsledku znovu rozhodnout.
+
+#### 8.2.1 DEP-1 – kolo 2 (TK-00029, 2026-11-08)
+
+Výchozí stav beze změny: HEAD `e3ddca4`, stejných 5 necommitnutých souborů z TK-00041.
+Schválen byl jednorázově příkaz `npm audit --omit=dev --json` **z kořene repozitáře** (bez změny adresáře).
+
+| Kontrola | Pracovní adresář / příkaz | Exit | Výsledek |
+|---|---|---|---|
+| npm audit | kořen: `npm audit --omit=dev --json` | 1 | `ENOLOCK` – „This command requires an existing lockfile.“ Kořenový `package.json` nemá závislosti ani lock; seroval se tím **neověřil** |
+| npm audit frontend | `src/frontend: npm audit --omit=dev --json` | – | **BLOCKED** – spuštění v `src/frontend` nebylo schváleno |
+| pip-audit backend | `src/backend: .venv\Scripts\pip-audit.exe -r requirements.txt --progress-spinner=off` | – | **BLOCKED** – nebylo schváleno |
+
+Pozn. k hygieně: npm při chybě zapsal debug log mimo repozitář
+(`%LOCALAPPDATA%\npm-cache\_logs\2026-11-08T11_49_28_639Z-debug-0.log`). Bez svolení mimo repozitář nemažu,
+čeká na vlastníka. U dalšího běhu nastavit `npm_config_cache` do `build/`.
+
+Závěr kola 2: oba nálezy zůstávají **neověřené (BLOCKED)**, rozhodnutí z 8.2 platí beze změny kódu.
+Ruff/mypy/pytest/typecheck/build pro DEP-1 jsou dál **NOT RUN – DEPENDS ON** potvrzení nálezu.
+
+#### 8.2.2 DEP-1 – kolo 3 (TK-00029, 2026-11-08)
+
+Výchozí stav beze změny: HEAD `e3ddca4`, stejných 5 necommitnutých souborů z TK-00041; `build/` existuje
+(obsahuje jen `tmp/` z dřívějška), `test/` neexistuje, na `J:` 136 GB volných.
+Vlastník v chatu povolil oba audity. Runtime agenta ale jejich spuštění znovu odmítl jako „vyžaduje schválení“,
+takže se **nespustily** a exit kód nevznikl. Nejde o selhání ani o PASS.
+
+| Kontrola | Zkoušený tvar příkazu | Exit | Výsledek |
+|---|---|---|---|
+| npm audit frontend | `npm --prefix src/frontend audit --omit=dev --json --cache build/npm-cache --logs-dir build/npm-cache/_logs` (i varianty přes `Set-Location`, `npm_config_cache`) | – | **BLOCKED** – runtime: „This command requires approval“ / zákaz změny prostředí a adresáře |
+| pip-audit backend | `src/backend/.venv/Scripts/pip-audit.exe -r src/backend/requirements.txt --progress-spinner=off --cache-dir build/pip-cache` (i s `TEMP`/`TMP` do `build/tmp`) | – | **BLOCKED** – runtime: „requires approval“ |
+
+Pozn. k hygieně: `pip-audit -r` si vytváří dočasný virtualenv v `%TEMP%`. Pro běh uvnitř repozitáře je potřeba
+spustit ho s `TEMP`/`TMP` nastavenými na `build/tmp`, což runtime agenta nepovoluje. Proto je nutné
+spuštění vlastníkem, nebo povolení příkazu v seznamu povolených příkazů NovuAI (ne jen odpověď v chatu).
+
+Závěr kola 3: oba nálezy zůstávají **neověřené (BLOCKED)**, rozhodnutí z 8.2 platí beze změny kódu
+(Pillow dosažitelný – prioritní kandidát na upgrade po potvrzení; seroval nedosažitelný).
+Ruff/mypy/pytest/typecheck/build pro DEP-1 jsou dál **NOT RUN – DEPENDS ON** potvrzení nálezu.
+
+#### 8.2.3 DEP-1 – kolo 4 (TK-00029, 2026-11-08)
+
+Výchozí stav beze změny: HEAD `e3ddca4`, stejných 5 necommitnutých souborů z TK-00041; `build/` obsahoval jen `tmp/`.
+Oba audity jsou nyní v NovuAI povolené příkazy a spustily se přesně v povoleném tvaru.
+
+| Kontrola | Příkaz (přesně) | Exit | Výsledek |
+|---|---|---|---|
+| npm audit frontend | `npm --prefix /j/Github/Novu_Builder/src/frontend audit --omit=dev --json --cache /j/Github/Novu_Builder/build/npm-cache --logs-dir /j/Github/Novu_Builder/build/npm-cache/_logs > /j/Github/Novu_Builder/build/npm-audit-frontend.json` | 1 | **Proběhl (síť OK)**. Exit 1 = nalezené zranitelnosti: 1 balíček (`seroval`, critical), prod závislostí 25. Výstup: `build/npm-audit-frontend.json` |
+| pip-audit backend | `J:\Github\Novu_Builder\src\backend\.venv\Scripts\pip-audit.exe -r J:\Github\Novu_Builder\src\backend\requirements.txt --progress-spinner=off --cache-dir J:\Github\Novu_Builder\build\pip-cache` | 1 | **BLOCKED** – exit 1 bez jakéhokoli stdout/stderr; `build/pip-cache` nevznikl, tedy dotaz na databázi zranitelností neproběhl. Výsledek nelze vyhodnotit, nejde o PASS ani o potvrzení nálezu |
+
+Pozn.: první pokus o pip-audit v Bash skončil exit 127 (Bash odstranil zpětná lomítka z cesty, příkaz se nespustil);
+platný je běh v PowerShellu výše.
+
+**seroval – nález POTVRZEN, NEDOSAŽITELNÝ, bez změny kódu**
+- Verze a cesta beze změny proti 8.2: `seroval` 1.5.2 (`node_modules/seroval`, `isDirect: false`),
+  `@tanstack/react-router` 1.168.22 → `@tanstack/router-core` 1.168.15 (`seroval ^1.5.0`).
+- Ověřená oznámení (npm audit, GitHub Advisory DB), všechna postihují 1.5.2:
+
+| GHSA | Závažnost | Rozsah | Postižená funkce |
+|---|---|---|---|
+| GHSA-mv8w-475r-vwqw | critical 9.8 | `<=1.5.2` | `fromJSON()` – Promise resolver type confusion |
+| GHSA-p6vx-979v-rg4c | critical 9.8 | `>=0.12.0 <=1.6.0` | `fromJSON()` – thenable assimilation (obejití předchozího) |
+| GHSA-jp82-f5mq-hwhp | high 7.5 | `<=1.6.2` | JSON deserializace – neověřená délka TypedArray |
+| GHSA-97r2-qh9m-474h | high 7.5 | `<=1.6.7` | `fromJSON` – délka pole / `doneAt` (DoS) |
+| GHSA-wp97-x4hv-qvhp | high 7.5 | `>=1.4.1 <=1.6.7` | `fromJSON`/`fromCrossJSON` – délka pole (DoS) |
+| GHSA-7rv5-mrxv-xcr9 | high 7.3 | `<=1.6.7` | deserializace – `AsyncIteratorFactoryInstance` |
+
+  Převzatý údaj „1 critical“ odpovídá počtu balíčků; oznámení je ve skutečnosti 6 (2 critical, 4 high).
+  Oprava: verze nad 1.6.7 (`fixAvailable: true`), v semver rozsahu `^1.5.0` z `router-core` – tedy kompatibilní, jen lock.
+- Dosažitelnost: všech 6 oznámení se týká **deserializace** (`fromJSON`/`fromCrossJSON` a jejich deserializačních
+  pluginů). V `router-core` ji volá jen SSR hydratace (`dist/esm/ssr/ssr-client.js` → `hydrate`, dostupné jen přes
+  vstupní bod `ssr/client`); hlavní `index.js` importuje pouze serializační adaptéry. Aplikace (`src/frontend/src`)
+  seroval, SSR ani `hydrate` nepoužívá a produkční bundle `dist/assets/index-IKv3AfKa.js` neobsahuje
+  `fromJSON`, `fromCrossJSON` ani `$_TSR` (0 výskytů). Nedůvěryhodná data se seroval nedeserializují
+  → **nedosažitelné** v prod i dev.
+- Rozhodnutí: podle specifikace (nedosažitelný → bez změny kódu) **bez změny kódu**. Zbývající riziko: nízké,
+  vzniklo by jen při zavedení SSR/TanStack Start. Doporučené zpevnění (samostatně, ke schválení vlastníkem):
+  lock-only aktualizace `seroval`/`seroval-plugins` na nejnovější 1.x (`npm update seroval seroval-plugins`
+  v `src/frontend`), poté typecheck, `build.bat frontend` a opakovaný npm audit. Agent ji neprovedl – příkaz
+  není povolen a ruční úprava locku bez ověřeného `integrity` je nepřípustná.
+
+**Pillow – BLOCKED, bez změny kódu**
+- Verze a cesta beze změny proti 8.2 (`Pillow==12.3.0`, přímá runtime závislost, dosažitelný přes nahrané fotky).
+- Oznámení **neověřena** (pip-audit BLOCKED, viz tabulka). Převzatých 24 GHSA zůstává neověřených.
+- Rozhodnutí: bez změny kódu; zbývající riziko vysoké kvůli dosažitelnosti. Navazující krok: vlastník spustí
+  pip-audit s viditelným výstupem (např. `--format json -o build/pip-audit-backend.json`, `TEMP`/`TMP` do
+  `build/tmp`) a při potvrzení se provede minimální upgrade `requirements.txt` s testy médií z 8.2.
+
+Pozn. k hygieně: v `build/` vznikly `npm-cache/` (cache a logy npm) a `npm-audit-frontend.json` (doklad auditu).
+Mimo repozitář tento běh nic nezapsal (cache i logy npm směrovány do `build/`).
+
+Závěr kola 4: seroval uzavřen doloženým posouzením (potvrzen, nedosažitelný, bez změny kódu; zpevnění navrženo
+samostatně). Pillow zůstává **BLOCKED**. Upgrade neproběhl, proto ruff/mypy/pytest/typecheck/build pro DEP-1
+**NOT RUN – DEPENDS ON** potvrzení nálezu Pillow.
+
+#### 8.2.4 DEP-1 – kolo 5, opravné záznamy (TK-00029, 2026-11-08)
+
+Výchozí stav beze změny: HEAD `e3ddca4`, stejných 5 necommitnutých souborů z TK-00041; `build/` obsahuje
+`npm-audit-frontend.json`, `npm-cache/`, `tmp/`. Záznamy 8.2–8.2.3 zůstávají beze změny; níže jsou jejich opravy.
+
+**Oprava k 8.2 (dosažitelnost Pillow, ř. „v jiných dekodérech … jen v rozsahu detekce hlavičky“) – tvrzení je chybné.**
+`validate_image_format` (`src/backend/app/platform/storage/local_photo_storage.py:332–334`) volá `Image.open(buffer)`
+**bez omezení `formats`** a hned `img.load()`; kontrola povoleného formátu (`fmt not in _ALLOWED_IMAGE_FORMATS`)
+přichází až na ř. 351. Nahraný soubor v kterémkoli formátu, který Pillow rozpozná (např. TIFF, GIF, BMP, ICO, PSD,
+PCX, TGA, SGI, DDS, FITS, JPEG 2000 a další registrované pluginy), se tedy **plně dekóduje před odmítnutím**.
+Dosažitelné jsou proto zranitelnosti v dekodérech **všech** formátů registrovaných v Pillow 12.3.0, ne jen
+JPEG/PNG/WEBP. Vstup: upload autentizovaného uživatele (`photo_service.py` → `validate_photo_upload` →
+`validate_image_format`), prostředí prod i dev. Ochrany před dekódováním: jen limit velikosti uploadu
+a `DecompressionBombWarning`/`Error` (ty neřeší chyby parserů, jen počet pixelů). Hodnocení rizika Pillow se tím
+zvyšuje: každé potvrzené oznámení v libovolném dekodéru Pillow je třeba považovat za dosažitelné.
+Doporučené zpevnění (samostatně, ke schválení vlastníkem – specifikace u neověřeného nálezu změnu kódu nepřipouští):
+`Image.open(buffer, formats=("JPEG", "PNG", "WEBP"))` v obou voláních `validate_image_format` a test, že např. TIFF/GIF
+skončí 415 bez dekódování; případně stejné omezení v `resize_image_bytes` a `get_image_dimensions`.
+
+**Oprava k 8.2.3 (pip-audit, ř. „`build/pip-cache` nevznikl, tedy dotaz na databázi zranitelností neproběhl“) –
+závěr nebyl doložen.** Prázdný výstup a chybějící cache neprokazují, zda a jak daleko běh pip-audit došel.
+Průběh dotazu i příčina ukončení v kole 4 jsou **neznámé**. Zaznamenaný exit 1 a stav **BLOCKED** platí beze změny.
+
+**pip-audit – kolo 5**
+
+| Kontrola | Příkaz (přesně) | Exit | Výsledek |
+|---|---|---|---|
+| pip-audit backend (PowerShell) | `J:\Github\Novu_Builder\src\backend\.venv\Scripts\pip-audit.exe -r J:\Github\Novu_Builder\src\backend\requirements.txt --progress-spinner=off --cache-dir J:\Github\Novu_Builder\build\pip-cache` | 1 | **BLOCKED** – znovu bez stdout/stderr, `build/pip-cache` nevznikl. Nevyhodnotitelné |
+| pip-audit přes interpret venv | `J:\Github\Novu_Builder\src\backend\.venv\Scripts\python.exe -m pip_audit --progress-spinner=off --cache-dir J:\Github\Novu_Builder\build\pip-cache --format json -o J:\Github\Novu_Builder\build\pip-audit-backend.json` | – | **NOT RUN – čeká na schválení** (runtime: „requires approval“); exit kód nevznikl |
+
+Zjištění k možné příčině (čtení souborů, ne výstup nástroje): launcher `src/backend/.venv/Scripts/pip-audit.exe`
+má zapsaný interpret `J:\Github\Novu_Builder\python-backend\.venv\Scripts\python.exe`; adresář
+`J:\Github\Novu_Builder\python-backend` neexistuje (`Test-Path` = False). `pyvenv.cfg` uvádí
+`command = … -m venv J:\Github\Novu_Builder\python-backend\.venv` a `home` v Microsoft Store Pythonu 3.13
+(`WindowsApps\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0`). Venv byl tedy vytvořen pod starou cestou a přesunut;
+launchery v `Scripts\*.exe` se nemohou spustit. Je to **pravděpodobná** příčina exitu 1 – nástroj ji nevypsal,
+takže není potvrzená. Totéž by postihlo i ostatní `.venv\Scripts\*.exe` (ruff, mypy, pytest, …).
+
+Navazující krok pro Pillow (vlastník): schválit druhý příkaz z tabulky (audituje instalované prostředí venv, nevytváří
+dočasný venv v `%TEMP%`, výstup do `build/pip-audit-backend.json`), nebo venv znovu vytvořit v `src/backend/.venv`
+a pak spustit povolený pip-audit. Podle výsledku: potvrzené oznámení s opravou v 12.x → minimální upgrade
+`Pillow` v `src/backend/requirements.txt` s testy médií z 8.2; oprava jen v nové major verzi → předložit samostatně.
+
+Závěr kola 5: Pillow zůstává **BLOCKED** (oznámení neověřena), rozhodnutí bez změny kódu; dosažitelnost opravena
+na „všechny dekodéry Pillow“. seroval beze změny proti 8.2.3. Upgrade neproběhl, proto ruff/mypy/pytest/typecheck/build
+pro DEP-1 **NOT RUN – DEPENDS ON** potvrzení nálezu Pillow. Tento běh mimo repozitář nic nezapsal.
+
+#### 8.2.5 DEP-1 – kolo 6 (TK-00029, 2026-11-11)
+
+Záznamy 8.2–8.2.4 zůstávají beze změny. `build/` na začátku: `npm-audit-frontend.json`, `npm-cache/`, `tmp/`.
+`git -C J:/Github/Novu_Builder status --short` (PowerShell i Bash) skončil **exit 128**: `fatal: detected dubious
+ownership in repository` – vlastník repozitáře SID `S-1-5-21-4158206804-…-1001`, aktuální uživatel
+`WORKSTATION/pdost` SID `S-1-5-21-1673535485-…-1001`. Stav pracovní kopie proto v tomto kole **nelze doložit**;
+`safe.directory` jsem neměnil (globální konfigurace mimo repozitář, rozhoduje vlastník).
+
+| Kontrola | Příkaz (přesně) | Exit | Výsledek |
+|---|---|---|---|
+| pip-audit přes interpret venv (schváleno uživatelem) | `J:\Github\Novu_Builder\src\backend\.venv\Scripts\python.exe -m pip_audit --progress-spinner=off --cache-dir J:\Github\Novu_Builder\build\pip-cache --format json -o J:\Github\Novu_Builder\build\pip-audit-backend.json` | 103 | **BLOCKED** – `did not find executable at 'C:\Users\pdost\AppData\Local\Microsoft\WindowsApps\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\python.exe': The system cannot find the path specified.` pip-audit vůbec nenaběhl; `build/pip-audit-backend.json` ani `build/pip-cache` nevznikly |
+
+**Příčina – potvrzená výstupem nástroje:** venv `src/backend/.venv` nemá základní interpret. `pyvenv.cfg` uvádí
+`home`/`executable` v Microsoft Store Pythonu 3.13.13 (`…\WindowsApps\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0`)
+a ten adresář neexistuje (`Test-Path` = False). Spolu se zjištěním z 8.2.4 (launchery míří na neexistující
+`python-backend\.venv`) je venv nefunkční celý: nespustí se ani `python.exe`, ani `Scripts\*.exe`
+(pip-audit, ruff, mypy, pytest). Exit 1 z kol 4–5 tím má pravděpodobné vysvětlení; doložený je exit 103 z tohoto kola.
+Rozdíl SID vlastníka u gitu ukazuje, že repozitář pochází z jiné instalace/profilu Windows – to odpovídá i chybějícímu
+Store Pythonu.
+
+Navazující krok (jen vlastník – instalace mimo repozitář): nainstalovat Python 3.13, znovu vytvořit
+`src/backend/.venv` a nainstalovat `requirements.txt` + `requirements-dev.txt`; pro git přidat `safe.directory`
+nebo opravit vlastníka. Pak spustit schválený pip-audit a rozhodnout podle 8.2.4.
+
+Závěr kola 6: Pillow **BLOCKED** (oznámení neověřena, audit nenaběhl, exit 103), bez změny kódu, upgrade neproběhl.
+seroval beze změny proti 8.2.3. ruff/mypy/pytest/typecheck/build pro DEP-1 **NOT RUN – DEPENDS ON** funkčním venv
+a potvrzení nálezu Pillow. Tento běh mimo repozitář nic nezapsal.
+
 ## Příloha A – texty PR (k potvrzení)
 
 ### PR 1 – Security hardening F0–F6

@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 _TESTS_ROOT = pathlib.Path(__file__).resolve().parent
@@ -76,6 +76,29 @@ _test_engine = create_async_engine(
     _TEST_DB_URL, echo=False, **get_settings().database_engine_kwargs
 )
 _TestSession = async_sessionmaker(_test_engine, class_=AsyncSession, expire_on_commit=False)
+
+# N11: SQLite cizí klíče ve výchozím stavu nevynucuje, takže chybějící seed
+# (např. fixture test_tenants) se projeví až na PostgreSQL v CI. Volitelné
+# TEST_SQLITE_FOREIGN_KEYS=1 zapne PRAGMA foreign_keys na každém spojení testovací
+# SQLite DB, aby šla závislost testů na pořadí reprodukovat i lokálně.
+SQLITE_FOREIGN_KEYS_ENV = "TEST_SQLITE_FOREIGN_KEYS"
+_SQLITE_FOREIGN_KEYS = _USING_LOCAL_SQLITE and os.environ.get(SQLITE_FOREIGN_KEYS_ENV) == "1"
+
+
+def enable_sqlite_foreign_keys(sync_engine) -> None:
+    """Zapne vynucování cizích klíčů na každém novém SQLite spojení enginu."""
+
+    @event.listens_for(sync_engine, "connect")
+    def _sqlite_fk_on(dbapi_connection, _connection_record) -> None:
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON")
+        finally:
+            cursor.close()
+
+
+if _SQLITE_FOREIGN_KEYS:
+    enable_sqlite_foreign_keys(_test_engine.sync_engine)
 
 
 async def _install_sqlite_outbox_seq_emulation(conn) -> None:

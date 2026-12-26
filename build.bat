@@ -17,6 +17,12 @@ setlocal EnableExtensions
 :: ============================================================
 
 set "ROOT=%~dp0"
+
+:: Docasne soubory nastroju (mypy, npm, vite, MSVC) jen uvnitr repozitare.
+set "TEMP=%ROOT%build\tmp"
+set "TMP=%ROOT%build\tmp"
+if not exist "%TEMP%" mkdir "%TEMP%" || exit /b 1
+
 set "TARGET=%~1"
 if "%TARGET%"=="" set "TARGET=default"
 

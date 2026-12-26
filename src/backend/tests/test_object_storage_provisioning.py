@@ -116,6 +116,21 @@ def test_core_env_points_at_local_garage_and_secrets_generator_knows_it():
     assert '"$(rand 32)" root:root 0600' in garage_block
 
 
+def test_secrets_generator_refuses_to_rotate_the_s3_key_created_by_garage():
+    # Klíč "GK…" vydal Garage: náhodná hodnota z --rotate by v Garage neexistovala
+    # (API a worker ztratí úložiště, nc-provision install skončí na nesouladu klíče).
+    gen = _read(DEPLOY / "bin" / "nc-gen-secrets")
+    core = gen[gen.index("# ═════════════════════════════ Private Core"):]
+    guard_at = core.index('case "$ROTATE" in')
+    guard = core[guard_at:core.index("\nesac\n", guard_at)]
+    assert "S3_ACCESS_KEY_ID|S3_SECRET_ACCESS_KEY)" in guard
+    assert "grep -Eqx 'GK[0-9a-f]{24}' \"$DIR/S3_ACCESS_KEY_ID\"" in guard
+    assert "exit 1" in guard
+    # odmítnutí proběhne dřív, než se zapíše jakýkoli secret
+    assert guard_at < core.index("\nwrite POSTGRES_PASSWORD")
+    assert guard_at < core.index("\nS3_SECRET=$(read_or S3_SECRET_ACCESS_KEY 32)")
+
+
 def _client_config(monkeypatch, endpoint):
     monkeypatch.setenv("S3_REGION", "garage")
     if endpoint:
